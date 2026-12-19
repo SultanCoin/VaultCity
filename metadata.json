@@ -1,0 +1,6 @@
+{
+  "name": "مصرف مدينة الأنمي | CITY BANK",
+  "description": "النظام المصرفي المركزي المتكامل لمدينة الأنمي مع إدارة الصلاحيات والأقسام الثلاثة ومحرك التسوية الشهرية والسجل المالي غير القابل للتعديل.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

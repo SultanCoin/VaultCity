@@ -1,0 +1,879 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Primitives & Role Helpers
+    // ------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isSelf(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrapOwner() {
+      return isVerified() && request.auth.token.email == 'qwertghjqwertyu@gmail.com';
+    }
+
+    function hasUserDoc(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function getUserData(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function isOwner() {
+      // Strictly derived from Google-verified JWT token email only — never trusts user doc role
+      return isBootstrapOwner();
+    }
+
+    function isFrozen(uid) {
+      return hasUserDoc(uid) && getUserData(uid).frozen == true;
+    }
+
+    function isActiveVerified() {
+      return isVerified() && !isFrozen(request.auth.uid);
+    }
+
+    function isDeptAdmin(dept) {
+      return isActiveVerified() &&
+        hasUserDoc(request.auth.uid) &&
+        getUserData(request.auth.uid).role == 'admin' &&
+        getUserData(request.auth.uid).adminDept == dept;
+    }
+
+    function myAdminDept() {
+      return getUserData(request.auth.uid).adminDept;
+    }
+
+    function isAnyDeptAdmin() {
+      return isDeptAdmin('T') || isDeptAdmin('A') || isDeptAdmin('P');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isSafeUrl(val) {
+      return val is string && (
+        val == '' ||
+        (val.size() <= 2048 && (
+          val.matches('^https://.*') ||
+          val.matches('^http://.*') ||
+          val.matches('^/src/assets/.*') ||
+          val.matches('^/assets/aistudio/.*')
+        )) ||
+        (val.size() <= 180000 && val.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Entity Validation Blueprints (called on BOTH create & update)
+    // ------------------------------------------------------------------
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'avatarUrl', 'role', 'adminDept',
+          'adminRequestStatus', 'frozen', 'profileCompleted', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'avatarUrl', 'role', 'adminDept',
+          'adminRequestStatus', 'frozen', 'profileCompleted', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isStr(data.displayName, 1, 64) &&
+        isSafeUrl(data.avatarUrl) &&
+        data.role in ['citizen', 'admin', 'owner'] &&
+        data.adminDept in ['T', 'A', 'P', 'NONE'] &&
+        data.adminRequestStatus in ['none', 'pending', 'approved', 'rejected', 'revoked'] &&
+        data.frozen is bool &&
+        data.profileCompleted is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStr(data.email, 3, 254) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWallet(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'ccBalance', 'tBalance', 'aBalance',
+          'pBalance', 'debtP', 'frozen', 'disputed', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'ccBalance', 'tBalance', 'aBalance',
+          'pBalance', 'debtP', 'frozen', 'disputed', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isStr(data.displayName, 1, 64) &&
+        data.ccBalance is number && data.ccBalance >= 0 && data.ccBalance <= 1000000000 &&
+        data.tBalance is number && data.tBalance >= 0 && data.tBalance <= 1000000000 &&
+        data.aBalance is number && data.aBalance >= 0 && data.aBalance <= 1000000000 &&
+        data.pBalance is number && data.pBalance >= -1000000 && data.pBalance <= 1000000000 &&
+        data.debtP is number && data.debtP >= 0 && data.debtP <= 1000000000 &&
+        data.frozen is bool &&
+        data.disputed is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRequest(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'displayName', 'department', 'motivation',
+          'status', 'reviewedBy', 'reviewNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'displayName', 'department', 'motivation',
+          'status', 'reviewedBy', 'reviewNote', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.uid) &&
+        isStr(data.displayName, 1, 64) &&
+        data.department in ['T', 'A', 'P'] &&
+        isStr(data.motivation, 5, 500) &&
+        data.status in ['pending', 'approved', 'rejected', 'revoked'] &&
+        isStr(data.reviewedBy, 0, 128) &&
+        isStr(data.reviewNote, 0, 300) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExchangeRate(data) {
+      return data.keys().hasAll(['dept', 'rateToCc', 'minEligibleBalance', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['dept', 'rateToCc', 'minEligibleBalance', 'updatedBy', 'updatedAt']) &&
+        data.dept in ['T', 'A', 'P'] &&
+        data.rateToCc is number && data.rateToCc > 0 && data.rateToCc <= 10000 &&
+        data.minEligibleBalance is number && data.minEligibleBalance >= 0 && data.minEligibleBalance <= 1000000 &&
+        isStr(data.updatedBy, 1, 128) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBankSettings(data) {
+      return data.keys().hasAll(['transferTaxPercent', 'negativePPolicy', 'seeded', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['transferTaxPercent', 'negativePPolicy', 'seeded', 'updatedBy', 'updatedAt']) &&
+        data.transferTaxPercent is number && data.transferTaxPercent >= 0 && data.transferTaxPercent <= 25 &&
+        data.negativePPolicy in ['BLOCK_TO_DEBT', 'ALLOW_NEGATIVE'] &&
+        data.seeded is bool &&
+        isStr(data.updatedBy, 1, 128) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSettlementRun(data) {
+      return data.keys().hasAll([
+          'id', 'monthKey', 'policy', 'status', 'rateT', 'rateA', 'rateP',
+          'minT', 'minA', 'minP', 'totalCcMinted', 'totalUsersSettled',
+          'totalFrozenSkipped', 'totalDisputedSkipped', 'totalBurnedT',
+          'totalBurnedA', 'totalBurnedP', 'executedBy', 'executedByName',
+          'summaryText', 'rollbackReason', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'monthKey', 'policy', 'status', 'rateT', 'rateA', 'rateP',
+          'minT', 'minA', 'minP', 'totalCcMinted', 'totalUsersSettled',
+          'totalFrozenSkipped', 'totalDisputedSkipped', 'totalBurnedT',
+          'totalBurnedA', 'totalBurnedP', 'executedBy', 'executedByName',
+          'summaryText', 'rollbackReason', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isStr(data.monthKey, 7, 7) && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+        data.policy in ['RESET_ALL', 'CARRY_REMAINDER', 'BURN_UNCONVERTED'] &&
+        data.status in ['completed', 'rolled_back'] &&
+        data.rateT is number && data.rateT > 0 &&
+        data.rateA is number && data.rateA > 0 &&
+        data.rateP is number && data.rateP > 0 &&
+        data.minT is number && data.minT >= 0 &&
+        data.minA is number && data.minA >= 0 &&
+        data.minP is number && data.minP >= 0 &&
+        data.totalCcMinted is number && data.totalCcMinted >= 0 &&
+        data.totalUsersSettled is number && data.totalUsersSettled >= 0 &&
+        data.totalFrozenSkipped is number && data.totalFrozenSkipped >= 0 &&
+        data.totalDisputedSkipped is number && data.totalDisputedSkipped >= 0 &&
+        data.totalBurnedT is number && data.totalBurnedT >= 0 &&
+        data.totalBurnedA is number && data.totalBurnedA >= 0 &&
+        data.totalBurnedP is number && data.totalBurnedP >= 0 &&
+        isStr(data.executedBy, 1, 128) &&
+        isStr(data.executedByName, 1, 64) &&
+        isStr(data.summaryText, 1, 4000) &&
+        isStr(data.rollbackReason, 0, 300) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSettlementItem(data) {
+      return data.keys().hasAll([
+          'id', 'runId', 'uid', 'displayName', 'beforeT', 'beforeA', 'beforeP', 'beforeCc',
+          'mintedFromT', 'mintedFromA', 'mintedFromP', 'totalCcMinted',
+          'afterT', 'afterA', 'afterP', 'afterCc',
+          'burnedT', 'burnedA', 'burnedP', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'runId', 'uid', 'displayName', 'beforeT', 'beforeA', 'beforeP', 'beforeCc',
+          'mintedFromT', 'mintedFromA', 'mintedFromP', 'totalCcMinted',
+          'afterT', 'afterA', 'afterP', 'afterCc',
+          'burnedT', 'burnedA', 'burnedP', 'status', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.runId) &&
+        isValidId(data.uid) &&
+        isStr(data.displayName, 1, 64) &&
+        data.beforeT is number && data.beforeA is number && data.beforeP is number && data.beforeCc is number &&
+        data.mintedFromT is number && data.mintedFromA is number && data.mintedFromP is number &&
+        data.totalCcMinted is number &&
+        data.afterT is number && data.afterA is number && data.afterP is number && data.afterCc is number &&
+        data.burnedT is number && data.burnedA is number && data.burnedP is number &&
+        data.status in ['settled', 'skipped_frozen', 'skipped_disputed', 'below_minimum'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.keys().hasAll([
+          'id', 'idempotencyKey', 'actorUid', 'actorName', 'actorRole',
+          'targetUid', 'targetName', 'department', 'currency', 'amount',
+          'balanceAfter', 'txType', 'reason', 'referenceNo', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'idempotencyKey', 'actorUid', 'actorName', 'actorRole',
+          'targetUid', 'targetName', 'department', 'currency', 'amount',
+          'balanceAfter', 'txType', 'reason', 'referenceNo', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isStr(data.idempotencyKey, 4, 128) && data.idempotencyKey.matches('^[a-zA-Z0-9_\\-:]+$') &&
+        isValidId(data.actorUid) &&
+        isStr(data.actorName, 1, 64) &&
+        data.actorRole in ['citizen', 'admin', 'owner', 'system'] &&
+        isValidId(data.targetUid) &&
+        isStr(data.targetName, 1, 64) &&
+        data.department in ['BANK', 'T', 'A', 'P'] &&
+        data.currency in ['C.C', 'T', 'A', 'P'] &&
+        data.amount is number && data.amount >= -100000000 && data.amount <= 100000000 &&
+        data.balanceAfter is number && data.balanceAfter >= -100000000 && data.balanceAfter <= 1000000000 &&
+        data.txType in ['REWARD', 'FINE', 'TRANSFER', 'FEE', 'SALARY', 'SETTLEMENT', 'ROLLBACK', 'ADMIN_ADJUST', 'ROLE_CHANGE', 'DEBT', 'PRIZE'] &&
+        isStr(data.reason, 2, 300) &&
+        isStr(data.referenceNo, 0, 64) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDispute(data) {
+      return data.keys().hasAll([
+          'id', 'ledgerEntryId', 'uid', 'displayName', 'department', 'currency',
+          'amount', 'reason', 'status', 'resolutionNote', 'resolvedBy',
+          'resolvedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ledgerEntryId', 'uid', 'displayName', 'department', 'currency',
+          'amount', 'reason', 'status', 'resolutionNote', 'resolvedBy',
+          'resolvedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ledgerEntryId) &&
+        isValidId(data.uid) &&
+        isStr(data.displayName, 1, 64) &&
+        data.department in ['BANK', 'T', 'A', 'P'] &&
+        data.currency in ['C.C', 'T', 'A', 'P'] &&
+        data.amount is number &&
+        isStr(data.reason, 5, 500) &&
+        data.status in ['open', 'under_review', 'resolved', 'rejected'] &&
+        isStr(data.resolutionNote, 0, 500) &&
+        isStr(data.resolvedBy, 0, 128) &&
+        isStr(data.resolvedByName, 0, 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'actorUid', 'actorName', 'actorRole', 'action',
+          'targetUid', 'targetLabel', 'department', 'details', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'actorUid', 'actorName', 'actorRole', 'action',
+          'targetUid', 'targetLabel', 'department', 'details', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.actorUid) &&
+        isStr(data.actorName, 1, 64) &&
+        data.actorRole in ['citizen', 'admin', 'owner'] &&
+        isStr(data.action, 2, 80) &&
+        isStr(data.targetUid, 0, 128) &&
+        isStr(data.targetLabel, 0, 120) &&
+        data.department in ['BANK', 'T', 'A', 'P'] &&
+        isStr(data.details, 2, 600) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidHunterQuest(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'rank', 'rewardT', 'status', 'sealLabel',
+          'createdBy', 'acceptedByUid', 'acceptedByName', 'proofNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'rank', 'rewardT', 'status', 'sealLabel',
+          'createdBy', 'acceptedByUid', 'acceptedByName', 'proofNote', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isStr(data.title, 3, 120) &&
+        isStr(data.description, 5, 600) &&
+        data.rank in ['S', 'A', 'B', 'C'] &&
+        data.rewardT is number && data.rewardT > 0 && data.rewardT <= 1000000 &&
+        data.status in ['open', 'accepted', 'submitted', 'completed', 'rejected'] &&
+        isStr(data.sealLabel, 0, 40) &&
+        isStr(data.createdBy, 1, 128) &&
+        isStr(data.acceptedByUid, 0, 128) &&
+        isStr(data.acceptedByName, 0, 64) &&
+        isStr(data.proofNote, 0, 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPoliceCase(data) {
+      return data.keys().hasAll([
+          'id', 'reportNumber', 'targetUid', 'targetName', 'caseType',
+          'stamp', 'amountP', 'toDebt', 'reason', 'officerUid', 'officerName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'reportNumber', 'targetUid', 'targetName', 'caseType',
+          'stamp', 'amountP', 'toDebt', 'reason', 'officerUid', 'officerName', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isStr(data.reportNumber, 3, 40) &&
+        isValidId(data.targetUid) &&
+        isStr(data.targetName, 1, 64) &&
+        data.caseType in ['FINE', 'REWARD', 'HOLD'] &&
+        data.stamp in ['موقوف', 'مُغرّم', 'مُكافأ'] &&
+        data.amountP is number && data.amountP >= 0 && data.amountP <= 10000000 &&
+        data.toDebt is bool &&
+        isStr(data.reason, 3, 400) &&
+        isValidId(data.officerUid) &&
+        isStr(data.officerName, 1, 64) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCircusEvent(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'scheduleText', 'category',
+          'prizePoolA', 'ticketPriceA', 'participantsCount', 'status',
+          'winnerLabel', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'scheduleText', 'category',
+          'prizePoolA', 'ticketPriceA', 'participantsCount', 'status',
+          'winnerLabel', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isStr(data.title, 3, 120) &&
+        isStr(data.description, 5, 500) &&
+        isStr(data.scheduleText, 2, 80) &&
+        data.category in ['بطولة', 'عرض مباشر', 'تحدي أسبوعي'] &&
+        data.prizePoolA is number && data.prizePoolA >= 0 && data.prizePoolA <= 10000000 &&
+        data.ticketPriceA is number && data.ticketPriceA >= 0 && data.ticketPriceA <= 100000 &&
+        data.participantsCount is number && data.participantsCount >= 0 && data.participantsCount <= 1000000 &&
+        data.status in ['upcoming', 'live', 'completed'] &&
+        isStr(data.winnerLabel, 0, 120) &&
+        isStr(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCircusTicket(data) {
+      return data.keys().hasAll(['id', 'eventId', 'eventTitle', 'uid', 'displayName', 'priceA', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'eventId', 'eventTitle', 'uid', 'displayName', 'priceA', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.eventId) &&
+        isStr(data.eventTitle, 1, 120) &&
+        isValidId(data.uid) &&
+        isStr(data.displayName, 1, 64) &&
+        data.priceA is number && data.priceA >= 0 && data.priceA <= 100000 &&
+        data.createdAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // 1. Public Profiles (/users/{userId}) + PII Isolation (/private/info)
+    // ------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.role in ['citizen', 'admin', 'owner'];
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isSelf(userId) &&
+        incoming().role == 'citizen' &&
+        incoming().adminDept == 'NONE' &&
+        incoming().adminRequestStatus == 'none' &&
+        incoming().frozen == false;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isOwner() &&
+            incoming().role in ['citizen', 'admin'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'avatarUrl', 'role', 'adminDept',
+              'adminRequestStatus', 'frozen', 'profileCompleted', 'updatedAt'
+            ])
+          ) ||
+          (
+            isSelf(userId) &&
+            !isFrozen(userId) &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'profileCompleted', 'updatedAt']) ||
+              (
+                incoming().adminRequestStatus == 'pending' &&
+                existing().adminRequestStatus in ['none', 'rejected', 'revoked'] &&
+                incoming().role == existing().role &&
+                incoming().adminDept == existing().adminDept &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['adminRequestStatus', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'info' && (isSelf(userId) || isOwner());
+        allow list: if isOwner();
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          docId == 'info' &&
+          isSelf(userId) &&
+          isValidPrivateInfo(incoming()) &&
+          incoming().uid == userId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          docId == 'info' &&
+          isSelf(userId) &&
+          isValidPrivateInfo(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // 2. Wallets (/wallets/{walletId})
+    // ------------------------------------------------------------------
+    match /wallets/{walletId} {
+      allow get: if isSignedIn() && isValidId(walletId);
+      allow list: if isSignedIn() && resource.data.ccBalance >= 0;
+
+      allow create: if isVerified() &&
+        isValidId(walletId) &&
+        isValidWallet(incoming()) &&
+        incoming().uid == walletId &&
+        incoming().updatedAt == request.time &&
+        (
+          isOwner() ||
+          (
+            isSelf(walletId) &&
+            incoming().ccBalance == 0 &&
+            incoming().tBalance == 0 &&
+            incoming().aBalance == 0 &&
+            incoming().pBalance == 0 &&
+            incoming().debtP == 0 &&
+            incoming().frozen == false &&
+            incoming().disputed == false
+          )
+        );
+
+      allow update: if isActiveVerified() &&
+        isValidId(walletId) &&
+        isValidWallet(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'ccBalance', 'tBalance', 'aBalance', 'pBalance',
+            'debtP', 'frozen', 'disputed', 'updatedAt'
+          ])) ||
+          (isDeptAdmin('T') && incoming().diff(existing()).affectedKeys().hasOnly(['tBalance', 'updatedAt'])) ||
+          (isDeptAdmin('A') && incoming().diff(existing()).affectedKeys().hasOnly(['aBalance', 'updatedAt'])) ||
+          (isDeptAdmin('P') && incoming().diff(existing()).affectedKeys().hasOnly(['pBalance', 'debtP', 'updatedAt'])) ||
+          (isSelf(walletId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+          (
+            isSelf(walletId) &&
+            !existing().frozen &&
+            incoming().ccBalance < existing().ccBalance &&
+            incoming().ccBalance >= 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ccBalance', 'updatedAt'])
+          ) ||
+          (
+            !isSelf(walletId) &&
+            !existing().frozen &&
+            incoming().ccBalance > existing().ccBalance &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ccBalance', 'updatedAt'])
+          ) ||
+          (
+            isSelf(walletId) &&
+            !existing().frozen &&
+            incoming().aBalance < existing().aBalance &&
+            incoming().aBalance >= 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['aBalance', 'updatedAt'])
+          ) ||
+          (
+            isSelf(walletId) &&
+            incoming().disputed == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['disputed', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 3. Admin Requests (/admin_requests/{requestId})
+    // ------------------------------------------------------------------
+    match /admin_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (isOwner() || existing().uid == request.auth.uid);
+      allow list: if isSignedIn() && (isOwner() || resource.data.uid == request.auth.uid);
+
+      allow create: if isActiveVerified() &&
+        isValidId(requestId) &&
+        isValidAdminRequest(incoming()) &&
+        incoming().id == requestId &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().reviewedBy == '' &&
+        incoming().reviewNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner() &&
+        isValidId(requestId) &&
+        isValidAdminRequest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'department', 'reviewedBy', 'reviewNote', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 4. Exchange Rates & Global Bank Settings
+    // ------------------------------------------------------------------
+    match /exchange_rates/{dept} {
+      allow get: if isSignedIn() && dept in ['T', 'A', 'P'];
+      allow list: if isSignedIn() && resource.data.dept in ['T', 'A', 'P'];
+      allow create, update: if isOwner() &&
+        dept in ['T', 'A', 'P'] &&
+        isValidExchangeRate(incoming()) &&
+        incoming().dept == dept &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /settings/{docId} {
+      allow get: if isSignedIn() && docId == 'bank';
+      allow list: if isSignedIn() && resource.data.transferTaxPercent >= 0;
+      allow create, update: if isOwner() &&
+        docId == 'bank' &&
+        isValidBankSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 5. Monthly Settlements (/settlement_runs & /settlement_items)
+    // ------------------------------------------------------------------
+    match /settlement_runs/{runId} {
+      allow get: if isSignedIn() && isValidId(runId);
+      allow list: if isSignedIn() && resource.data.status in ['completed', 'rolled_back'];
+
+      allow create: if isOwner() &&
+        isValidId(runId) &&
+        isValidSettlementRun(incoming()) &&
+        incoming().id == runId &&
+        incoming().monthKey == runId &&
+        incoming().status == 'completed' &&
+        incoming().executedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner() &&
+        isValidId(runId) &&
+        isValidSettlementRun(incoming()) &&
+        existing().status == 'completed' &&
+        incoming().status == 'rolled_back' &&
+        incoming().id == existing().id &&
+        incoming().monthKey == existing().monthKey &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rollbackReason', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    match /settlement_items/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && (isOwner() || existing().uid == request.auth.uid);
+      allow list: if isSignedIn() && (isOwner() || resource.data.uid == request.auth.uid);
+      allow create: if isOwner() &&
+        isValidId(itemId) &&
+        isValidSettlementItem(incoming()) &&
+        incoming().id == itemId &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 6. Immutable Ledger (/ledger_entries)
+    // ------------------------------------------------------------------
+    match /ledger_entries/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (
+        isOwner() ||
+        existing().targetUid == request.auth.uid ||
+        existing().actorUid == request.auth.uid ||
+        (isAnyDeptAdmin() && existing().department == myAdminDept())
+      );
+
+      allow list: if isSignedIn() && (
+        isOwner() ||
+        resource.data.targetUid == request.auth.uid ||
+        resource.data.actorUid == request.auth.uid ||
+        (isAnyDeptAdmin() && resource.data.department == myAdminDept())
+      );
+
+      allow create: if isActiveVerified() &&
+        isValidId(entryId) &&
+        isValidLedgerEntry(incoming()) &&
+        incoming().id == entryId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (
+          isOwner() ||
+          (
+            isAnyDeptAdmin() &&
+            incoming().actorRole == 'admin' &&
+            incoming().department == myAdminDept() &&
+            incoming().currency == myAdminDept() &&
+            incoming().txType in ['REWARD', 'FINE', 'PRIZE', 'DEBT', 'ADMIN_ADJUST']
+          ) ||
+          (
+            incoming().actorRole == 'citizen' &&
+            incoming().department == 'BANK' &&
+            incoming().currency == 'C.C' &&
+            incoming().txType in ['TRANSFER', 'FEE']
+          ) ||
+          (
+            incoming().actorRole == 'citizen' &&
+            incoming().department == 'A' &&
+            incoming().currency == 'A' &&
+            incoming().txType == 'FINE' &&
+            incoming().targetUid == request.auth.uid &&
+            incoming().amount <= 0
+          )
+        );
+
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 7. Disputes (/disputes)
+    // ------------------------------------------------------------------
+    match /disputes/{disputeId} {
+      allow get: if isSignedIn() && isValidId(disputeId) && (
+        isOwner() ||
+        existing().uid == request.auth.uid ||
+        (isAnyDeptAdmin() && existing().department == myAdminDept())
+      );
+      allow list: if isSignedIn() && (
+        isOwner() ||
+        resource.data.uid == request.auth.uid ||
+        (isAnyDeptAdmin() && resource.data.department == myAdminDept())
+      );
+
+      allow create: if isActiveVerified() &&
+        isValidId(disputeId) &&
+        isValidDispute(incoming()) &&
+        incoming().id == disputeId &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().resolutionNote == '' &&
+        incoming().resolvedBy == '' &&
+        incoming().resolvedByName == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isActiveVerified() &&
+        isValidId(disputeId) &&
+        isValidDispute(incoming()) &&
+        existing().status in ['open', 'under_review'] &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().ledgerEntryId == existing().ledgerEntryId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isOwner() ||
+          (isAnyDeptAdmin() && existing().department == myAdminDept())
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNote', 'resolvedBy', 'resolvedByName', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 8. Immutable Audit Logs (/audit_logs)
+    // ------------------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow get: if isOwner() && isValidId(logId);
+      allow list: if isOwner();
+      allow create: if isActiveVerified() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 9. Hunters Guild Quests (/hunter_quests)
+    // ------------------------------------------------------------------
+    match /hunter_quests/{questId} {
+      allow get: if isSignedIn() && isValidId(questId);
+      allow list: if isSignedIn() && resource.data.status in ['open', 'accepted', 'submitted', 'completed', 'rejected'];
+
+      allow create: if (isOwner() || isDeptAdmin('T')) &&
+        isValidId(questId) &&
+        isValidHunterQuest(incoming()) &&
+        incoming().id == questId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isActiveVerified() &&
+        isValidId(questId) &&
+        isValidHunterQuest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (isOwner() || isDeptAdmin('T')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'rank', 'rewardT', 'status', 'sealLabel', 'updatedAt'])
+          ) ||
+          (
+            existing().status == 'open' &&
+            incoming().status == 'accepted' &&
+            incoming().acceptedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedByName', 'updatedAt'])
+          ) ||
+          (
+            existing().status == 'accepted' &&
+            existing().acceptedByUid == request.auth.uid &&
+            incoming().status == 'submitted' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proofNote', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 10. Police Precinct Cases (/police_cases)
+    // ------------------------------------------------------------------
+    match /police_cases/{caseId} {
+      allow get: if isSignedIn() && isValidId(caseId) && (isOwner() || isDeptAdmin('P') || existing().targetUid == request.auth.uid);
+      allow list: if isSignedIn() && (isOwner() || isDeptAdmin('P') || resource.data.targetUid == request.auth.uid);
+      allow create: if (isOwner() || isDeptAdmin('P')) &&
+        isValidId(caseId) &&
+        isValidPoliceCase(incoming()) &&
+        incoming().id == caseId &&
+        incoming().officerUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 11. Digital Circus Events & Tickets
+    // ------------------------------------------------------------------
+    match /circus_events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId);
+      allow list: if isSignedIn() && resource.data.status in ['upcoming', 'live', 'completed'];
+
+      allow create: if (isOwner() || isDeptAdmin('A')) &&
+        isValidId(eventId) &&
+        isValidCircusEvent(incoming()) &&
+        incoming().id == eventId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isActiveVerified() &&
+        isValidId(eventId) &&
+        isValidCircusEvent(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (isOwner() || isDeptAdmin('A')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'scheduleText', 'category', 'prizePoolA', 'ticketPriceA', 'participantsCount', 'status', 'winnerLabel', 'updatedAt'])
+          ) ||
+          (
+            incoming().participantsCount == existing().participantsCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['participantsCount', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /circus_tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (isOwner() || isDeptAdmin('A') || existing().uid == request.auth.uid);
+      allow list: if isSignedIn() && (isOwner() || isDeptAdmin('A') || resource.data.uid == request.auth.uid);
+      allow create: if isActiveVerified() &&
+        isValidId(ticketId) &&
+        isValidCircusTicket(incoming()) &&
+        incoming().id == ticketId &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,141 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Cairo', 'Tajawal', sans-serif;
+    --font-body: 'Tajawal', 'Cairo', sans-serif;
+    --font-mono: 'IBM Plex Mono', monospace;
+    --color-obsidian: #060709;
+    --color-surface: #0e1116;
+    --color-surface-elevated: #141921;
+    --color-silver: #b9c3d0;
+    --color-gold: #d4af37;
+    --color-gold-bright: #e8c766;
+    --color-emerald-neon: #10e88a;
+  }
+
+  html {
+    direction: rtl;
+    background-color: #060709;
+    color: #e8ecf2;
+    font-family: var(--font-body);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button, a, select, input, textarea {
+    font-family: inherit;
+  }
+
+  input, select, textarea {
+    color-scheme: dark;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-body {
+  font-family: var(--font-body);
+}
+
+.font-numeric {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+}
+
+.metallic-surface {
+  background: linear-gradient(160deg, rgba(22, 27, 36, 0.96) 0%, rgba(11, 14, 19, 0.98) 100%);
+  border: 1px solid rgba(196, 205, 218, 0.13);
+}
+
+.metallic-gold-surface {
+  background: linear-gradient(145deg, rgba(32, 26, 14, 0.92) 0%, rgba(14, 16, 20, 0.98) 100%);
+  border: 1px solid rgba(212, 175, 55, 0.28);
+}
+
+.obsidian-panel {
+  background-color: #0c0f14;
+  border: 1px solid rgba(196, 205, 218, 0.11);
+}
+
+.fx-enabled .fx-glow-emerald:hover {
+  box-shadow: 0 0 28px rgba(16, 232, 138, 0.16);
+}
+
+.fx-enabled .fx-glow-gold:hover {
+  box-shadow: 0 0 28px rgba(212, 175, 55, 0.18);
+}
+
+.fx-enabled .fx-shimmer {
+  background-image: linear-gradient(
+    120deg,
+    rgba(255, 255, 255, 0) 30%,
+    rgba(212, 175, 55, 0.08) 50%,
+    rgba(255, 255, 255, 0) 70%
+  );
+  background-size: 200% 100%;
+  animation: subtleSheen 8s ease-in-out infinite;
+}
+
+@keyframes subtleSheen {
+  0%, 100% { background-position: 180% 0; }
+  50% { background-position: -80% 0; }
+}
+
+.guild-parchment {
+  background: linear-gradient(180deg, rgba(28, 20, 14, 0.96) 0%, rgba(15, 11, 8, 0.99) 100%);
+  border: 1px solid rgba(180, 130, 70, 0.28);
+}
+
+.police-dossier {
+  background: linear-gradient(180deg, rgba(16, 20, 28, 0.96) 0%, rgba(9, 12, 18, 0.99) 100%);
+  border: 1px solid rgba(220, 76, 76, 0.24);
+}
+
+.circus-stage {
+  background: linear-gradient(180deg, rgba(10, 22, 19, 0.96) 0%, rgba(7, 11, 14, 0.99) 100%);
+  border: 1px solid rgba(16, 232, 138, 0.26);
+}
+
+.wax-seal {
+  background: radial-gradient(circle at 35% 30%, #b91c1c 0%, #7f1d1d 68%, #450a0a 100%);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #080a0d;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(185, 195, 208, 0.2);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 175, 55, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-enabled .fx-shimmer {
+    animation: none;
+  }
+}
