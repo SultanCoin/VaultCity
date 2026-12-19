@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ScrollText, Stamp, Plus, CheckCircle2, XCircle, Send } from 'lucide-react';
-import { IMAGES, type HunterQuest, type UserProfile, type Wallet } from '../types/bank.ts';
+import { type HunterQuest, type UserProfile, type Wallet } from '../types/bank.ts';
+import { IMAGES } from '../lib/images.ts';
 import { canAdjustCurrency } from '../lib/rbac.ts';
 import { CurrencyValue } from './CurrencyValue.tsx';
 import { SafeImage } from './SafeImage.tsx';

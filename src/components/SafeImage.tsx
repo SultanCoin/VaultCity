@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Landmark } from 'lucide-react';
 
 interface SafeImageProps {
@@ -10,6 +10,10 @@ interface SafeImageProps {
 
 export function SafeImage({ src, alt, className = '', fallbackLabel }: SafeImageProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (
@@ -23,9 +27,11 @@ export function SafeImage({ src, alt, className = '', fallbackLabel }: SafeImage
     );
   }
 
+  const base = import.meta.env.BASE_URL || '/';
+  const alreadyPrefixed = base !== '/' && src.startsWith(base);
   const resolvedSrc =
-    src.startsWith('/src/assets/') || src.startsWith('/assets/aistudio/')
-      ? `${import.meta.env.BASE_URL}${src.slice(1)}`
+    !alreadyPrefixed && (src.startsWith('/src/assets/') || src.startsWith('/assets/'))
+      ? `${base}${src.slice(1)}`
       : src;
 
   return (

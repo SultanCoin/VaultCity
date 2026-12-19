@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { Trophy, Ticket, Plus, Award } from 'lucide-react';
 import {
-  IMAGES,
   TREASURY_UID,
   type CircusEvent,
   type CircusTicket,
   type UserProfile,
   type Wallet,
 } from '../types/bank.ts';
+import { IMAGES } from '../lib/images.ts';
 import { canAdjustCurrency } from '../lib/rbac.ts';
 import { CurrencyValue } from './CurrencyValue.tsx';
 import { SafeImage } from './SafeImage.tsx';

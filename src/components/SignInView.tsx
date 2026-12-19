@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Shield, Scale, Coins, ArrowLeft } from 'lucide-react';
-import { IMAGES } from '../types/bank.ts';
+import { IMAGES } from '../lib/images.ts';
 import { SafeImage } from './SafeImage.tsx';
 
 interface SignInViewProps {

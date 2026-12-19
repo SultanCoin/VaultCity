@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { FileText, ShieldAlert, Plus } from 'lucide-react';
 import {
-  IMAGES,
   formatTimestamp,
   type BankSettings,
   type PoliceCase,
   type UserProfile,
   type Wallet,
 } from '../types/bank.ts';
+import { IMAGES } from '../lib/images.ts';
 import { canAdjustCurrency } from '../lib/rbac.ts';
 import { CurrencyValue } from './CurrencyValue.tsx';
 import { SafeImage } from './SafeImage.tsx';

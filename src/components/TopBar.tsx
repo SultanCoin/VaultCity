@@ -1,5 +1,6 @@
 import { ChevronDown, ShieldCheck, Crown, User as UserIcon } from 'lucide-react';
-import { IMAGES, type UserProfile, type Wallet } from '../types/bank.ts';
+import { type UserProfile, type Wallet } from '../types/bank.ts';
+import { IMAGES } from '../lib/images.ts';
 import { getAccountBadgeLabel } from '../lib/rbac.ts';
 import { CurrencyValue } from './CurrencyValue.tsx';
 import { SafeImage } from './SafeImage.tsx';

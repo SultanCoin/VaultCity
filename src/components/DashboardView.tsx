@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import {
   DEPARTMENT_META,
-  IMAGES,
   TREASURY_UID,
   TX_TYPE_LABELS,
   formatTimestamp,
@@ -21,6 +20,7 @@ import {
   type UserProfile,
   type Wallet,
 } from '../types/bank.ts';
+import { IMAGES } from '../lib/images.ts';
 import { CurrencyValue } from './CurrencyValue.tsx';
 import { SafeImage } from './SafeImage.tsx';
 import type { AppView } from './TopBar.tsx';
