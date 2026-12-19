@@ -4,19 +4,19 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-function resolveBasePath(): string {
+function resolveBasePath(command: 'build' | 'serve'): string {
   const explicit = (process.env.VITE_BASE_PATH || '').trim();
   if (explicit) {
     if (explicit === './' || explicit === '.') return './';
     const withLeading = explicit.startsWith('/') ? explicit : `/${explicit}`;
     return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
   }
-  return '/';
+  return command === 'build' ? '/VaultCity/' : '/';
 }
 
-export default defineConfig(() => {
+export default defineConfig(({command}) => {
   return {
-    base: resolveBasePath(),
+    base: resolveBasePath(command),
     plugins: [
       react(),
       tailwindcss(),
